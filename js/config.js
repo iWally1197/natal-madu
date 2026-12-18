@@ -28,5 +28,5 @@ window.PRESENTE_CONFIG = {
 
   // Sua assinatura na mensagem final.
   assinatura: 'Com todo o meu amor,',
-  nome: 'Seu nome aqui'
+  nome: 'Enzo Raphael'
 };
