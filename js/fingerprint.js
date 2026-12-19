@@ -129,7 +129,7 @@ export class SongFingerprint {
       const near = c + (count.get(k - 1) || 0) + (count.get(k + 1) || 0);
       if (near > best) best = near;
     }
-    if (this.hits.length < 30) return 0;
+    if (this.hits.length < 150) return 0; // poucos pares: ainda não dá para concluir nada
     const expected = (this.hits.length * 3) / this.buckets;
     return best / (expected + 2);
   }

@@ -12,6 +12,7 @@
 import { LINES, tokenize, findLine } from './lyrics-match.js';
 import { SingingStats, looksLikeVoiceLine } from './voice-analyzer.js';
 import { SongFingerprint } from './fingerprint.js';
+import { referenceContours, melodyMatches } from './melody.js';
 import { progress } from './progress.js';
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -31,8 +32,8 @@ const SR_ERRORS = {
   network: 'O reconhecimento de voz precisa de internet e não conseguiu se conectar.',
   'language-not-supported': 'O reconhecimento de voz deste navegador não aceita português.'
 };
-// acima disso, o som do microfone é a gravação original (testado: gravação ~24–36; voz ≤ 11)
-const MUSIC_SCORE = 16;
+// acima disso, o som do microfone é a gravação original (testado: gravação ~24–36; voz e cantarolar ≤ 17)
+const MUSIC_SCORE = 20;
 
 /* Melodia guia de reserva ( em caixinha de música + voz suave).
    [nota, tempos, índice da palavra] */
@@ -60,10 +61,11 @@ const HAIR_SPARKS = [[31, 41], [38, 37], [46, 40], [29, 47], [27, 53], [26, 60],
 const MSG = {
   challenge: 'Para a magia acontecer, você precisa cantar comigo!',
   listen: 'Escute a Rapunzel cantar…',
-  yourTurn: 'Agora é a sua vez! Cante ou fale o trecho inteiro.',
+  yourTurn: 'Agora é a sua vez! Cante, cantarole ou fale o trecho.',
   privacy: 'Vou usar o microfone só agora, para ouvir você. O site não grava nem guarda a sua voz.',
   calibrating: 'Preparando a magia… um instantinho em silêncio.',
-  sing: 'Microfone ativo. Pode cantar ou falar! 🎶',
+  sing: 'Microfone ativo. Pode cantar, cantarolar ou falar! 🎶',
+  byMelody: 'Reconheci a melodia! 🎶',
   music: 'Parece que a música original está tocando perto do microfone. Pause a música: quem precisa cantar ou falar é você 🌸',
   micShared: 'Microfone ativo pelo reconhecimento de voz. Pode cantar ou falar! 🎶',
   offline: 'Sem conexão com o reconhecimento de voz. Vou ouvir a sua voz frase por frase: diga ou cante cada linha e faça uma pausa.',
@@ -393,7 +395,10 @@ export class RapunzelScene {
     const song = this.loadSong(this.songUrl);
     if (!(await this.openMic())) return;
     const buffer = await song;
-    if (buffer && !this.fp) { this.fp = new SongFingerprint(2048); this.fp.build(buffer); }
+    if (buffer && !this.fp) {
+      this.fp = new SongFingerprint(2048); this.fp.build(buffer);
+      this.refContours = referenceContours(buffer, SONG_TIMING);
+    }
     this.fp?.reset();
     this.seg = new SingingStats();
     this.pending = null; this.lastResultAt = 0; this.musicAt = -1e9; this.deafWarned = false; this.quietWarned = false;
@@ -568,7 +573,7 @@ export class RapunzelScene {
       }
     }
 
-    if (this.mode === 'audio') this.checkVoicePhrase(now);
+    this.checkVoicePhrase(now);
   }
 
   musicPlaying(now) { return now - this.musicAt < 5000; }
@@ -622,17 +627,27 @@ export class RapunzelScene {
     el.textContent = text;
   }
 
-  /* Alternativa sem reconhecimento de fala: cada frase dita ou cantada é
-     avaliada quando ela termina (pausa curta), pela duração e pelas sílabas. */
+  /* Cada frase de voz (termina numa pausa curta) também é avaliada pelo som:
+     - cantada ou cantarolada: vale se a melodia lembrar a da frase esperada
+       (comparação por DTW, em qualquer tom e velocidade, com notas aproximadas);
+     - sem reconhecimento de fala no navegador: também vale uma frase falada
+       com duração e sílabas compatíveis com a linha. */
   checkVoicePhrase(now) {
     const s = this.seg;
     if (s.lastVoicedAt < 0 || now - s.lastVoicedAt < 800) return;
     const sum = s.summary();
     const span = s.lastVoicedAt - s.firstVoicedAt;
-    if (sum.voicedMs < 250) { s.reset(); return; } // ruído curto: ignora
-    if (this.musicPlaying(now)) { s.reset(); return; }
+    const contour = s.contour.slice();
+    s.reset();
+    if (sum.voicedMs < 250 || this.musicPlaying(now)) return; // ruído curto ou música original
+    if (melodyMatches(sum, contour, this.refContours?.[this.current])) {
+      this.status(MSG.byMelody);
+      this.confirmLine();
+      return;
+    }
+    if (this.mode !== 'audio') return;
     if (looksLikeVoiceLine(sum, SYLLABLES[this.current], span)) this.confirmLine();
-    else { this.status(MSG.fallbackMiss, 'warn'); s.reset(); }
+    else this.status(MSG.fallbackMiss, 'warn');
   }
 
   confirmLine() {
