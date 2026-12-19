@@ -5,6 +5,8 @@ import { Gift } from './gift.js';
 import { Sparkles, Butterflies } from './effects.js';
 import { Gallery } from './gallery.js';
 import { Music } from './audio.js';
+import { RapunzelScene } from './rapunzel.js';
+import { progress } from './progress.js';
 
 const cfg = window.PRESENTE_CONFIG;
 const $ = (s) => document.querySelector(s);
@@ -106,11 +108,25 @@ function playIntro() {
     .add(() => gsap.to('#intro-tulip', { rotation: 2, yoyo: true, repeat: -1, duration: 3, ease: 'sine.inOut', transformOrigin: '50% 100%' }));
 }
 
-/* ---------- 3. Buquê ---------- */
+/* ---------- 2. Rapunzel: a canção que desbloqueia o presente ---------- */
 const gallery = new Gallery(cfg);
+const rapunzel = new RapunzelScene({ rigor: cfg.rigorCanto ?? 1 });
+let musicWasOn = false;
 $('#btn-start').addEventListener('click', () => {
-  gallery.preload(0); gallery.preload(1);
   hide('#intro', 1.2);
+  if (progress.isUnlocked()) { startBouquet(); return; }
+  rapunzel.start({
+    // a música de fundo pausa para o microfone ouvir só a Madu
+    onAudioStart: () => { musicWasOn = music.on; if (music.on) { music.stop(); $('#btn-music').classList.remove('on'); } },
+    onAudioEnd: async () => { if (musicWasOn) $('#btn-music').classList.toggle('on', await music.toggle()); },
+    onDone: startBouquet
+  });
+});
+
+/* ---------- 3. Buquê ---------- */
+function startBouquet() {
+  if (!progress.isUnlocked()) return; // trava: só depois da cantoria
+  gallery.preload(0); gallery.preload(1);
   camState.dist = 10.5; camState.y = 1.8;
   const tl = gsap.timeline({ delay: 0.6 });
   tl.add(bouquet.grow(), 0)
@@ -120,10 +136,11 @@ $('#btn-start').addEventListener('click', () => {
     .to(camState, { orbit: 0.5, dist: 7, duration: 5, ease: 'sine.inOut' }, 7)
     .to('#bouquet-caption', { opacity: 0, duration: 1.2 }, 12)
     .add(startGallery, 12.8);
-});
+}
 
 /* ---------- 4. Fotografias ---------- */
 function startGallery() {
+  if (!progress.isUnlocked()) return;
   gsap.to(canvas, { opacity: 0.35, duration: 1.6 });
   gsap.to(camState, { orbit: 0, dist: 8.5, duration: 4, ease: 'sine.inOut' });
   show('#gallery', 1);
@@ -141,6 +158,7 @@ $('#btn-continue').addEventListener('click', () => {
 
 /* ---------- 5. Presente ---------- */
 function startGift() {
+  if (!progress.isUnlocked()) return;
   hide('#gallery', 0.8);
   document.body.classList.add('dark');
   const tl = gsap.timeline();
@@ -161,6 +179,7 @@ function startGift() {
 }
 
 $('#btn-open').addEventListener('click', () => {
+  if (!progress.isUnlocked()) return;
   hide('#btn-open', 0.5); hide('.gift-text', 1);
   gsap.timeline()
     .add(gift.open(), 0)
@@ -222,10 +241,11 @@ function startStars() {
 /* ---------- Reiniciar ---------- */
 function restart() {
   gsap.globalTimeline.getChildren(true, true, true).forEach((a) => a.kill());
+  rapunzel.abort();
   gallery.reset();
   cancelAnimationFrame(starsRAF);
   $('#petals-layer').innerHTML = '';
-  gsap.set(['#gallery', '#gift', '#final', '#intro'], { autoAlpha: 0 });
+  gsap.set(['#gallery', '#gift', '#final', '#intro', '#rapunzel'], { autoAlpha: 0 });
   gsap.set(['#bouquet-caption', '#veil'], { opacity: 0 });
   gsap.set(canvas, { opacity: 1 });
   document.body.classList.remove('dark');

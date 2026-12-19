@@ -26,6 +26,10 @@ window.PRESENTE_CONFIG = {
   // ("Noite Feliz") gerada pelo próprio navegador.
   musica: 'assets/musica/musica.mp3',
 
+  // Cena da Rapunzel: quão exigente é a verificação do canto.
+  // 1 = normal. Use 0.7 se estiver difícil demais, 1.3 para ser mais rigoroso.
+  rigorCanto: 1,
+
   // Sua assinatura na mensagem final.
   assinatura: 'Com todo o meu amor,',
   nome: 'Enzo Raphael'

@@ -59,6 +59,35 @@
     <button id="btn-start" class="btn">Descobrir meu presente</button>
   </section>
 
+  <!-- 2. Rapunzel: a canção que desbloqueia o presente -->
+  <section id="rapunzel" class="screen" aria-live="polite">
+    <div class="rz-bg"></div>
+    <div class="rz-figure">
+      <img src="assets/rapunzel.jpg" alt="Rapunzel olhando as lanternas douradas" />
+      <div class="rz-hair"></div>
+      <div class="rz-hair-sparks"></div>
+    </div>
+    <div class="rz-vignette"></div>
+    <canvas class="rz-particles"></canvas>
+    <div class="rz-ui">
+      <p class="rz-speech"></p>
+      <div class="rz-lyrics"></div>
+      <div class="rz-progress" aria-label="Progresso da magia">
+        <div class="rz-orb"><span></span></div>
+        <div class="rz-bar"><i class="rz-seg"></i><i class="rz-seg"></i><i class="rz-seg"></i><i class="rz-seg"></i></div>
+        <span class="rz-pct">0%</span>
+      </div>
+      <p class="rz-status"></p>
+      <div class="rz-actions">
+        <button id="rz-btn-sing" class="btn gold" hidden>Ativar microfone e cantar</button>
+        <button id="rz-btn-retry" class="btn gold" hidden>Tentar de novo</button>
+        <button id="rz-btn-replay" class="btn ghost" hidden>Ouvir a Rapunzel de novo</button>
+      </div>
+    </div>
+    <div class="rz-light"></div>
+    <h2 class="rz-magic">A magia aconteceu!</h2>
+  </section>
+
   <!-- 3. Legenda do buquê -->
   <div id="bouquet-caption" class="floating-caption">Para você, que floresce os meus dias.</div>
 
