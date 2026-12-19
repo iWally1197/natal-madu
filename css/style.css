@@ -224,3 +224,4 @@ body.dark .icon-btn .off-line { background: var(--gold-soft); }
   .rz-figure { top: 38%; }
   .rz-lyrics { gap: 0; }
 }
+.rz-heard { font-family: var(--sans); font-weight: 300; font-size: 12px; color: rgba(255,236,200,.6); min-height: 1.2em; margin-top: -8px; }

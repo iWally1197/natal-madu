@@ -28,7 +28,7 @@ export function detectPitch(buf, sampleRate) {
   }
   let lag = -1;
   for (let t = minLag; t <= maxLag; t++) {
-    if (cmnd[t] < 0.2) {
+    if (cmnd[t] < 0.35) {
       while (t + 1 <= maxLag && cmnd[t + 1] < cmnd[t]) t++;
       lag = t; break;
     }
@@ -51,7 +51,7 @@ export class SingingStats {
     this.voicedMs = 0; this.sustainedMs = 0; this.totalMs = 0;
     this.notes = []; this.run = null;
     this.syllables = 0; this.prevEnv = 0; this.envRising = false;
-    this.lastVoicedAt = -1; this.phraseMs = 0;
+    this.lastVoicedAt = -1; this.phraseMs = 0; this.phraseChecked = null;
   }
 
   /* Processa um quadro. `t` é o tempo atual em ms. Retorna o nível (0–1) e a nota. */
@@ -72,14 +72,14 @@ export class SingingStats {
     let freq = 0;
     if (loud) {
       const p = detectPitch(buf, sampleRate);
-      if (p.freq > MIN_F && p.freq < MAX_F && p.clarity > 0.75) freq = p.freq;
+      if (p.freq > MIN_F && p.freq < MAX_F && p.clarity > 0.6) freq = p.freq;
     }
 
     if (freq) {
       this.voicedMs += dtMs;
       this.lastVoicedAt = t; this.phraseMs += dtMs;
       const st = semitone(freq);
-      if (this.run && Math.abs(st - this.run.mean) < 0.75) {
+      if (this.run && Math.abs(st - this.run.mean) < 1.0) {
         this.run.ms += dtMs; this.run.n++;
         this.run.mean += (st - this.run.mean) / this.run.n;
       } else {
@@ -93,7 +93,7 @@ export class SingingStats {
   }
 
   closeRun() {
-    if (this.run && this.run.ms >= 160) {
+    if (this.run && this.run.ms >= 130) {
       this.sustainedMs += this.run.ms;
       this.notes.push(this.run.mean);
     }
@@ -110,8 +110,8 @@ export class SingingStats {
 
   /* Resumo para decidir se houve canto. */
   summary() {
-    const live = this.run && this.run.ms >= 160 ? [...this.notes, this.run.mean] : this.notes;
-    const sustained = this.sustainedMs + (this.run && this.run.ms >= 160 ? this.run.ms : 0);
+    const live = this.run && this.run.ms >= 130 ? [...this.notes, this.run.mean] : this.notes;
+    const sustained = this.sustainedMs + (this.run && this.run.ms >= 130 ? this.run.ms : 0);
     let moves = 0;
     for (let i = 1; i < live.length; i++) if (Math.abs(live[i] - live[i - 1]) >= 0.8) moves++;
     const range = live.length ? Math.max(...live) - Math.min(...live) : 0;
@@ -121,18 +121,18 @@ export class SingingStats {
 
 /* Critérios. `rigor` vai de 0.5 (bem tolerante) a 1.5 (rigoroso). */
 export function looksSung(s, rigor = 1) {
-  return s.voicedMs >= 450 * rigor
-    && s.sustainedMs >= 300 * rigor
-    && s.sustainedMs / Math.max(1, s.voicedMs) >= 0.22 * rigor
+  return s.voicedMs >= 400 * rigor
+    && s.sustainedMs >= 260 * rigor
+    && s.sustainedMs / Math.max(1, s.voicedMs) >= 0.18 * rigor
     && s.notes >= 2
-    && (s.moves >= 1 || s.range >= 1);
+    && (s.moves >= 1 || s.range >= 0.8);
 }
 
 /* Sem reconhecimento de fala: exige uma frase cantada inteira,
    com duração e quantidade de sílabas compatíveis com a linha. */
 export function looksLikeSungLine(s, expectedSyllables, rigor = 1) {
-  return looksSung(s, rigor * 1.3)
-    && s.voicedMs >= 900 * rigor
+  return looksSung(s, rigor * 1.15)
+    && s.voicedMs >= 800 * rigor
     && s.syllables >= Math.max(3, expectedSyllables - 3)
     && s.syllables <= expectedSyllables + 8;
 }
