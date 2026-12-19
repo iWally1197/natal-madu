@@ -110,7 +110,7 @@ function playIntro() {
 
 /* ---------- 2. Rapunzel: a canção que desbloqueia o presente ---------- */
 const gallery = new Gallery(cfg);
-const rapunzel = new RapunzelScene({ rigor: cfg.rigorCanto ?? 1 });
+const rapunzel = new RapunzelScene({ rigor: cfg.rigorCanto ?? 1, song: cfg.musicaRapunzel });
 let musicWasOn = false;
 $('#btn-start').addEventListener('click', () => {
   hide('#intro', 1.2);

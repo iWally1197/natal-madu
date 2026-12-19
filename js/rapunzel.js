@@ -23,7 +23,7 @@ const WORDS = [
 ];
 const SYLLABLES = [5, 5, 5, 7];
 
-/* Melodia de referência (guia simples em caixinha de música + voz suave).
+/* Melodia guia de reserva ( em caixinha de música + voz suave).
    [nota, tempos, índice da palavra] */
 const SONG = [
   [['C#5', 1, 0], ['D5', 1, 0], ['E5', 1.5, 1], ['C#5', 0.5, 1], ['A4', 3, 2]],
@@ -32,6 +32,15 @@ const SONG = [
   [['E5', 0.5, 0], ['D5', 0.5, 1], ['C#5', 1, 2], ['B4', 1, 2], ['C#5', 1, 3], ['B4', 1, 4], ['A4', 4, 5]]
 ];
 const BEAT = 0.46;
+
+/* Onde cada palavra é cantada em assets/musica/encanto-da-cura.mp3 (segundos).
+   Medido pela análise do áudio (início de cada nota). */
+const SONG_TIMING = [
+  { words: [0.5, 1.6, 2.8], end: 3.7 },              // Brilha linda flor
+  { words: [4.9, 5.7, 6.8], end: 8.2 },              // Teu poder venceu
+  { words: [9.2, 9.9, 10.2, 11.2], end: 12.1 },      // Traz de volta já
+  { words: [12.6, 13.0, 13.3, 13.9, 14.2, 14.6], end: 16.0 } // O que uma vez foi meu
+];
 const NOTE_IDX = { C: -9, 'C#': -8, D: -7, 'D#': -6, E: -5, F: -4, 'F#': -3, G: -2, 'G#': -1, A: 0, 'A#': 1, B: 2 };
 const hz = (n) => { const m = n.match(/^([A-G]#?)(\d)$/); return 440 * 2 ** ((NOTE_IDX[m[1]] + (m[2] - 4) * 12) / 12); };
 
@@ -39,7 +48,7 @@ const HAIR_SPARKS = [[31, 41], [38, 37], [46, 40], [29, 47], [27, 53], [26, 60],
 
 const MSG = {
   challenge: 'Para a magia acontecer, você precisa cantar comigo!',
-  listen: 'Escute primeiro a melodia…',
+  listen: 'Escute a Rapunzel cantar…',
   yourTurn: 'Agora é a sua vez! Cante comigo o trecho inteiro.',
   privacy: 'Vou usar o microfone só para ouvir você cantar agora. O site não grava nem guarda a sua voz.',
   calibrating: 'Preparando a magia… um instantinho em silêncio.',
@@ -54,8 +63,9 @@ const MSG = {
 };
 
 export class RapunzelScene {
-  constructor({ rigor = 1 } = {}) {
+  constructor({ rigor = 1, song = null } = {}) {
     this.rigor = rigor;
+    this.songUrl = song;
     this.el = $('#rapunzel');
     this.build();
     this.particles = new GoldParticles($('.rz-particles', this.el));
@@ -93,6 +103,7 @@ export class RapunzelScene {
     this.state = 'intro';
     this.ctx = this.ctx || new (window.AudioContext || window.webkitAudioContext)();
     this.ctx.resume();
+    this.loadSong(this.songUrl);
     this.onAudioStart?.();
 
     this.setGlow(0.15); this.setLevel(0); this.setProgress(0);
@@ -181,6 +192,14 @@ export class RapunzelScene {
       const dt = Math.min(now - last, 100); last = now;
       if (this.analyser && this.state === 'listening') this.analyse(dt, now);
       else this.setLevel(this.level * 0.9);
+      if (this.guide?.analyser) {
+        // a magia reage à voz da Rapunzel enquanto ela canta
+        this.guide.analyser.getFloatTimeDomainData(this.guide.buf);
+        let sum = 0;
+        for (const v of this.guide.buf) sum += v * v;
+        const lv = Math.min(1, Math.sqrt(sum / this.guide.buf.length) / 0.22);
+        this.guideLevel = Math.max(lv, (this.guideLevel || 0) * 0.9);
+      }
       const lvl = this.level || 0;
       const glow = Math.min(1, this.glowBase + this.progressPct * 0.4 + lvl * 0.55 + (this.guideLevel || 0) * 0.3);
       this.el.style.setProperty('--glow', glow.toFixed(3));
@@ -192,8 +211,53 @@ export class RapunzelScene {
   }
 
   /* ---------- Melodia de referência ---------- */
-  playGuide() {
+  /* A Rapunzel canta "Encanto da Cura" (os quatro primeiros versos).
+     Se o arquivo não carregar, toca a melodia guia sintetizada. */
+  loadSong(url) {
+    if (!url) return Promise.resolve(null);
+    this.songPromise = this.songPromise || fetch(url)
+      .then((r) => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); })
+      .then((b) => new Promise((res, rej) => this.ctx.decodeAudioData(b, res, rej)))
+      .catch(() => null);
+    return this.songPromise;
+  }
+
+  async playGuide() {
     this.state = 'demo';
+    this.stopListening();
+    const buffer = await this.loadSong(this.songUrl);
+    if (!this.active) return;
+    return buffer ? this.playSongGuide(buffer) : this.playSynthGuide();
+  }
+
+  playSongGuide(buffer) {
+    const ctx = this.ctx;
+    const master = ctx.createGain(); master.gain.value = 0.9;
+    const analyser = ctx.createAnalyser(); analyser.fftSize = 1024;
+    const src = ctx.createBufferSource(); src.buffer = buffer;
+    src.connect(master); master.connect(analyser); master.connect(ctx.destination);
+    this.guide = { master, source: src, analyser, buf: new Float32Array(1024), timers: [] };
+    const t0 = ctx.currentTime + 0.3;
+    src.start(t0);
+    const lines = this.el.querySelectorAll('.rz-line');
+    SONG_TIMING.forEach(({ words, end }, li) => {
+      const at = (sec) => Math.max(0, (t0 - ctx.currentTime + sec) * 1000);
+      this.guide.timers.push(setTimeout(() => lines[li].classList.add('shown'), at(words[0] - 0.4)));
+      words.forEach((w, wi) => {
+        const span = lines[li].children[wi];
+        const next = wi + 1 < words.length ? words[wi + 1] : end;
+        this.guide.timers.push(setTimeout(() => span.classList.add('shown', 'lit'), at(w)));
+        this.guide.timers.push(setTimeout(() => span.classList.remove('lit'), at(next + 0.15)));
+      });
+    });
+    gsap.to('.rz-figure', { y: -6, scale: 1.01, duration: 1.4, yoyo: true, repeat: Math.ceil(buffer.duration / 1.4), ease: 'sine.inOut' });
+    return new Promise((res) => {
+      this.guide.done = res;
+      this.guide.timers.push(setTimeout(() => { this.guideLevel = 0; this.stopGuide(true); res(); }, (t0 - ctx.currentTime + buffer.duration + 0.3) * 1000));
+    });
+  }
+
+  playSynthGuide() {
     this.stopListening();
     const ctx = this.ctx;
     const master = ctx.createGain(); master.gain.value = 0.0001;
@@ -258,6 +322,8 @@ export class RapunzelScene {
     if (!this.guide) return;
     this.guide.timers.forEach(clearTimeout);
     const m = this.guide.master;
+    const src = this.guide.source;
+    if (src) setTimeout(() => { try { src.stop(); } catch { /* já parou */ } }, natural ? 0 : 300);
     m.gain.cancelScheduledValues(this.ctx.currentTime);
     m.gain.setTargetAtTime(0.0001, this.ctx.currentTime, natural ? 0.4 : 0.08);
     setTimeout(() => m.disconnect(), 1500);
