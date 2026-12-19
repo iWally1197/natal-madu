@@ -51,7 +51,7 @@ export class SingingStats {
     this.voicedMs = 0; this.sustainedMs = 0; this.totalMs = 0;
     this.notes = []; this.run = null;
     this.syllables = 0; this.prevEnv = 0; this.envRising = false;
-    this.lastVoicedAt = -1; this.phraseMs = 0; this.phraseChecked = null;
+    this.lastVoicedAt = -1; this.firstVoicedAt = -1; this.phraseMs = 0; this.phraseChecked = null;
   }
 
   /* Processa um quadro. `t` é o tempo atual em ms. Retorna o nível (0–1) e a nota. */
@@ -77,6 +77,7 @@ export class SingingStats {
 
     if (freq) {
       this.voicedMs += dtMs;
+      if (this.firstVoicedAt < 0) this.firstVoicedAt = t;
       this.lastVoicedAt = t; this.phraseMs += dtMs;
       const st = semitone(freq);
       if (this.run && Math.abs(st - this.run.mean) < 1.0) {
@@ -135,4 +136,14 @@ export function looksLikeSungLine(s, expectedSyllables, rigor = 1) {
     && s.voicedMs >= 800 * rigor
     && s.syllables >= Math.max(3, expectedSyllables - 3)
     && s.syllables <= expectedSyllables + 8;
+}
+
+/* Sem reconhecimento de fala (alternativa): aceita uma frase de voz, cantada
+   ou falada, com duração e quantidade de sílabas compatíveis com a linha.
+   Ruídos curtos, uma palavra solta ou metade da frase não bastam. */
+export function looksLikeVoiceLine(s, expectedSyllables, spanMs) {
+  return s.voicedMs >= 450
+    && spanMs >= 700
+    && s.syllables >= Math.max(3, expectedSyllables - 2)
+    && s.syllables <= expectedSyllables + 7;
 }
