@@ -59,6 +59,9 @@ const MSG = {
   encourage: ['Isso! Continue…', 'Que voz linda! Mais uma…', 'Quase lá…', ''],
   noMic: 'Este navegador não permite usar o microfone aqui. Abra o site no Chrome, Edge ou Safari atualizado (endereço começando com https://) para cantar com a Rapunzel.',
   denied: 'O microfone foi bloqueado. Toque no cadeado ao lado do endereço do site, permita o microfone e tente de novo.',
+  micSwitched: 'Ajustei o microfone para ouvir a sua voz. Pode cantar! 🎶',
+  micDead: 'O microfone não está mandando som. Confira se o site tem permissão para o microfone, se outro app (chamada, gravador) não está usando ele e tente de novo.',
+  micQuiet: 'Estou te ouvindo bem baixinho. Chegue mais perto do microfone e cante um pouco mais alto 🎤',
   fallback: 'Seu navegador não reconhece palavras, então vou ouvir a sua voz cantando cada frase, uma de cada vez.'
 };
 
@@ -204,6 +207,7 @@ export class RapunzelScene {
       const glow = Math.min(1, this.glowBase + this.progressPct * 0.4 + lvl * 0.55 + (this.guideLevel || 0) * 0.3);
       this.el.style.setProperty('--glow', glow.toFixed(3));
       this.el.style.setProperty('--level', lvl.toFixed(3));
+      this.el.style.setProperty('--mic', Math.min(1, Math.sqrt(lvl) * 1.1).toFixed(3));
       this.particles.energy = 0.2 + lvl * 1.6 + this.progressPct * 0.6 + (this.guideLevel || 0) * 0.5;
     };
     cancelAnimationFrame(this.raf);
@@ -366,26 +370,11 @@ export class RapunzelScene {
       this.status(MSG.noMic, 'warn');
       return;
     }
+    this.ctx.resume(); // ainda dentro do toque no botão (Safari exige)
     this.status('Aguardando a permissão do microfone…');
-    try {
-      this.stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: false, autoGainControl: true }
-      });
-    } catch (e) {
-      this.state = 'denied';
-      this.status(e && e.name === 'NotAllowedError' ? MSG.denied : MSG.noMic, 'warn');
-      this.setButtons(['rz-btn-retry']);
-      return;
-    }
-    if (!this.active) { this.stream.getTracks().forEach((t) => t.stop()); return; }
-    await this.ctx.resume();
-    const src = this.ctx.createMediaStreamSource(this.stream);
-    this.analyser = this.ctx.createAnalyser();
-    this.analyser.fftSize = 2048;
-    src.connect(this.analyser); // não vai para os alto-falantes
-    this.buf = new Float32Array(this.analyser.fftSize);
+    if (!(await this.openMic())) return;
     this.seg = new SingingStats();
-    this.pending = null; this.deafPhrases = 0; this.lastResultAt = 0;
+    this.pending = null; this.deafPhrases = 0; this.lastResultAt = 0; this.micRetried = false; this.quietWarned = false;
     this.calibrateUntil = performance.now() + 700;
     this.lastProgressAt = performance.now();
     this.state = 'listening';
@@ -399,6 +388,55 @@ export class RapunzelScene {
     this.mode = SR && !this.forceFallback ? 'speech' : 'audio';
     if (this.mode === 'speech') this.startRecognition(SR);
     else this.status(MSG.fallback);
+  }
+
+  /* Abre o microfone e liga o analisador. Retorna false se não conseguiu. */
+  async openMic() {
+    try {
+      this.stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: false, autoGainControl: true }
+      });
+    } catch (e) {
+      this.state = 'denied';
+      this.status(e && e.name === 'NotAllowedError' ? MSG.denied : MSG.noMic, 'warn');
+      this.setButtons(['rz-btn-retry']);
+      return false;
+    }
+    if (!this.active) { this.stream.getTracks().forEach((t) => t.stop()); return false; }
+    await this.ctx.resume();
+    const src = this.ctx.createMediaStreamSource(this.stream);
+    this.analyser = this.ctx.createAnalyser();
+    this.analyser.fftSize = 2048;
+    // Alguns navegadores só processam o áudio se a cadeia chegar à saída:
+    // ligamos com volume zero, então nada sai nos alto-falantes.
+    const mute = this.ctx.createGain(); mute.gain.value = 0;
+    src.connect(this.analyser); this.analyser.connect(mute); mute.connect(this.ctx.destination);
+    this.buf = new Float32Array(this.analyser.fftSize);
+    this.micOpenedAt = performance.now(); this.micPeak = 0; this.micLoudAt = 0;
+    const track = this.stream.getAudioTracks()[0];
+    if (track) track.onended = () => { if (this.state === 'listening') this.micProblem('ended'); };
+    return true;
+  }
+
+  /* O microfone não está entregando som. No celular isso costuma acontecer
+     quando o reconhecimento de palavras "toma" o microfone para si. */
+  async micProblem(kind) {
+    if (this.mode === 'speech' && !this.micRetried) {
+      this.micRetried = true;
+      if (this.rec) { const r = this.rec; this.rec = null; try { r.abort(); } catch { /* nada */ } }
+      this.forceFallback = true; this.mode = 'audio';
+      if (this.stream) this.stream.getTracks().forEach((t) => t.stop());
+      this.analyser = null;
+      this.status('Ajustando o microfone…');
+      if (!(await this.openMic())) return;
+      this.seg.reset();
+      this.status(MSG.micSwitched);
+      return;
+    }
+    this.stopListening();
+    this.say('Não estou te ouvindo…');
+    this.status(kind === 'quiet' ? MSG.micQuiet : MSG.micDead, 'warn');
+    this.setButtons(['rz-btn-retry']);
   }
 
   startRecognition(SR) {
@@ -457,13 +495,24 @@ export class RapunzelScene {
   /* Análise de cada quadro de áudio (nada é guardado). */
   analyse(dt, now) {
     this.analyser.getFloatTimeDomainData(this.buf);
-    if (now < this.calibrateUntil) { this.seg.calibrate(this.buf); return; }
+    if (now < this.calibrateUntil) {
+      this.seg.calibrate(this.buf);
+      let m = 0; for (const v of this.buf) m = Math.max(m, Math.abs(v));
+      this.micPeak = Math.max(this.micPeak, m * 0.3);
+      return;
+    }
     if (this.calibrateUntil) {
       this.calibrateUntil = 0;
       this.status(this.mode === 'audio' ? MSG.fallback : MSG.sing);
     }
     const r = this.seg.push(this.buf, this.ctx.sampleRate, dt, now);
     this.setLevel(Math.max(r.level, this.level * 0.86));
+    const rms = r.level * 0.12;
+    this.micPeak = Math.max(this.micPeak, rms);
+    if (rms > 0.02) this.micLoudAt = now;
+    const since = now - this.micOpenedAt;
+    if (since > 3500 && this.micPeak < 0.0004) { this.micProblem('dead'); return; }
+    if (since > 9000 && !this.micLoudAt && !this.quietWarned) { this.quietWarned = true; this.status(MSG.micQuiet, 'warn'); }
 
     if (this.mode === 'audio') this.checkFallbackPhrase(now);
     else { this.resolvePending(now); this.checkSungPhrase(now); }

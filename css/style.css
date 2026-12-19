@@ -225,3 +225,8 @@ body.dark .icon-btn .off-line { background: var(--gold-soft); }
   .rz-lyrics { gap: 0; }
 }
 .rz-heard { font-family: var(--sans); font-weight: 300; font-size: 12px; color: rgba(255,236,200,.6); min-height: 1.2em; margin-top: -8px; }
+.rz-meter { display: none; align-items: center; gap: 8px; width: min(260px, 70vw); margin-top: -4px; }
+#rapunzel.listening .rz-meter { display: flex; }
+.rz-meter span { font-size: 14px; }
+.rz-meter-bar { flex: 1; height: 5px; border-radius: 3px; background: rgba(255,230,190,.15); overflow: hidden; }
+.rz-meter-bar i { display: block; height: 100%; width: calc(var(--mic) * 100%); background: linear-gradient(90deg, #9fe3a0, #ffe08a 60%, #ffb36b); border-radius: 3px; transition: width .08s linear; }
