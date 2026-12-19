@@ -92,7 +92,7 @@ export function referenceContours(buffer, timing) {
 export const MELODY_MAX_DISTANCE = 0.65;
 export function melodyMatches(summary, contour, ref) {
   if (!ref || summary.voicedMs < 1000) return false;
-  if (summary.sustainedMs < 900 || summary.sustainedMs / summary.voicedMs < 0.75) return false;
-  if (contourRange(contour) < 1.2) return false;
+  if (summary.sustainedMs < 1000 || summary.sustainedMs / summary.voicedMs < 0.8) return false;
+  if (contourRange(contour) < 1.5) return false;
   return melodyDistance(contour, ref) <= MELODY_MAX_DISTANCE;
 }
