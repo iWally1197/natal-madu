@@ -51,7 +51,7 @@ export class SingingStats {
     this.voicedMs = 0; this.sustainedMs = 0; this.totalMs = 0;
     this.notes = []; this.run = null;
     this.syllables = 0; this.prevEnv = 0; this.envRising = false;
-    this.lastVoicedAt = -1; this.firstVoicedAt = -1; this.phraseMs = 0; this.phraseChecked = null;
+    this.lastVoicedAt = -1; this.firstVoicedAt = -1; this.contour = []; this.lastContourAt = -1e9; this.phraseMs = 0; this.phraseChecked = null;
   }
 
   /* Processa um quadro. `t` é o tempo atual em ms. Retorna o nível (0–1) e a nota. */
@@ -61,6 +61,10 @@ export class SingingStats {
     const rms = Math.sqrt(sum / buf.length);
     this.totalMs += dtMs;
     const level = Math.min(1, rms / 0.12);
+    // ruído de fundo: acompanha o mínimo (desce rápido, sobe devagar), assim
+    // começar a cantar logo de cara não faz a voz virar "ruído de fundo"
+    this.noiseFloor = rms < this.noiseFloor ? this.noiseFloor * 0.7 + rms * 0.3 : this.noiseFloor * 1.0008;
+    this.noiseFloor = Math.min(0.015, Math.max(0.0005, this.noiseFloor));
     const loud = rms > Math.max(0.008, this.noiseFloor * 2.6);
 
     // sílabas: picos no envelope de energia
@@ -80,6 +84,7 @@ export class SingingStats {
       if (this.firstVoicedAt < 0) this.firstVoicedAt = t;
       this.lastVoicedAt = t; this.phraseMs += dtMs;
       const st = semitone(freq);
+      if (t - this.lastContourAt >= 30 && this.contour.length < 600) { this.contour.push(st); this.lastContourAt = t; }
       if (this.run && Math.abs(st - this.run.mean) < 1.0) {
         this.run.ms += dtMs; this.run.n++;
         this.run.mean += (st - this.run.mean) / this.run.n;
@@ -106,7 +111,7 @@ export class SingingStats {
     let sum = 0;
     for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
     const rms = Math.sqrt(sum / buf.length);
-    this.noiseFloor = this.noiseFloor * 0.8 + rms * 0.2;
+    this.noiseFloor = Math.min(0.015, Math.min(this.noiseFloor, rms) * 0.5 + this.noiseFloor * 0.5);
   }
 
   /* Resumo para decidir se houve canto. */
