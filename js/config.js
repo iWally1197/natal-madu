@@ -30,6 +30,10 @@ window.PRESENTE_CONFIG = {
   // 1 = normal. Use 0.7 se estiver difícil demais, 1.3 para ser mais rigoroso.
   rigorCanto: 1,
 
+  // Música que a Rapunzel canta antes da vez da Madu (só os 4 versos).
+  // Enquanto ela toca, o microfone fica desligado.
+  musicaRapunzel: 'assets/musica/encanto-da-cura.mp3',
+
   // Sua assinatura na mensagem final.
   assinatura: 'Com todo o meu amor,',
   nome: 'Enzo Raphael'
