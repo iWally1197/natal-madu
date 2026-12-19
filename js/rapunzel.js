@@ -385,7 +385,7 @@ export class RapunzelScene {
     src.connect(this.analyser); // não vai para os alto-falantes
     this.buf = new Float32Array(this.analyser.fftSize);
     this.seg = new SingingStats();
-    this.pending = null;
+    this.pending = null; this.deafPhrases = 0; this.lastResultAt = 0;
     this.calibrateUntil = performance.now() + 700;
     this.lastProgressAt = performance.now();
     this.state = 'listening';
@@ -405,7 +405,10 @@ export class RapunzelScene {
     const rec = new SR();
     rec.lang = 'pt-BR'; rec.continuous = true; rec.interimResults = true; rec.maxAlternatives = 3;
     let finalsSeen = 0;
+    // Cada vez que o reconhecimento reinicia, a lista de resultados recomeça do zero.
+    rec.onstart = () => { finalsSeen = 0; };
     rec.onresult = (ev) => {
+      this.lastResultAt = performance.now();
       let interim = [];
       for (let i = finalsSeen; i < ev.results.length; i++) {
         const r = ev.results[i];
@@ -416,14 +419,15 @@ export class RapunzelScene {
       const lastRes = ev.results[ev.results.length - 1];
       const alts = [];
       for (let a = 1; a < lastRes.length; a++) alts.push(tokenize(lastRes[a].transcript));
-      this.checkTranscript(this.finalTokens.concat(interim), alts);
+      this.tokens = this.finalTokens.concat(interim);
+      this.showHeard(this.tokens);
+      this.checkTranscript(this.tokens, alts);
     };
     rec.onerror = (e) => {
       if (['not-allowed', 'service-not-allowed', 'network', 'audio-capture', 'language-not-supported'].includes(e.error)) {
         // sem reconhecimento de palavras: segue só com a análise da voz cantada
         this.forceFallback = true;
         this.mode = 'audio';
-        this.seg.reset();
         this.status(MSG.fallback);
       }
     };
@@ -462,7 +466,7 @@ export class RapunzelScene {
     this.setLevel(Math.max(r.level, this.level * 0.86));
 
     if (this.mode === 'audio') this.checkFallbackPhrase(now);
-    else this.resolvePending(now);
+    else { this.resolvePending(now); this.checkSungPhrase(now); }
 
     if (now - this.lastProgressAt > 28000) {
       this.stopListening();
@@ -501,13 +505,43 @@ export class RapunzelScene {
       this.confirmLine();
       // pode haver mais de uma frase no mesmo trecho
       if (this.state === 'listening') this.checkTranscript(p.tokens, []);
-    } else if (now - p.at > 2600) {
+    } else if (now - p.at > 4500 && now - this.seg.lastVoicedAt > 1200) {
       // palavras faladas não contam: descarta esse trecho e espera a frase cantada
       this.pending = null;
       this.cursor = p.end;
       this.seg.reset();
       this.status(MSG.spoken, 'warn');
     }
+  }
+
+  /* Com reconhecimento de fala: quando uma frase cantada termina, aceita se o
+     reconhecimento ouviu pelo menos parte das palavras dessa frase. Canto
+     costuma confundir o reconhecimento, então não exige a frase perfeita.
+     Se o reconhecimento não devolver nada por duas frases seguidas, segue
+     só com a análise do canto. */
+  checkSungPhrase(now) {
+    const s = this.seg;
+    if (s.lastVoicedAt < 0 || now - s.lastVoicedAt < 900 || s.phraseChecked === s.lastVoicedAt) return;
+    s.phraseChecked = s.lastVoicedAt;
+    const sum = s.summary();
+    if (sum.voicedMs < 700 || !looksLikeSungLine(sum, SYLLABLES[this.current], this.rigor * 0.8)) return;
+    const tokens = this.tokens || [];
+    const r = findLine(tokens, this.current, Math.max(0, this.cursor - 1), 0.34);
+    if (r.ok) { this.pending = null; this.cursor = r.end; this.confirmLine(); return; }
+    const deaf = !this.lastResultAt || now - this.lastResultAt > 7000;
+    this.deafPhrases = deaf ? (this.deafPhrases || 0) + 1 : 0;
+    if (this.deafPhrases >= 2) {
+      this.mode = 'audio';
+      this.status(MSG.fallback);
+      this.confirmLine();
+    }
+  }
+
+  showHeard(tokens) {
+    const el = $('.rz-heard', this.el);
+    if (!el) return;
+    const last = tokens.slice(Math.max(0, this.cursor - 1)).slice(-8).join(' ');
+    el.textContent = last ? 'Ouvi: “' + last + '”' : '';
   }
 
   checkFallbackPhrase(now) {
