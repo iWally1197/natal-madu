@@ -27,8 +27,8 @@ export const progress = {
     } catch { return false; }
   },
   unlock(proof) {
-    // só a cena da Rapunzel chama isto, e apenas com a prova da cantoria
-    if (!proof || proof.lines !== 4 || !proof.sung) return false;
+    // só a cena da Rapunzel chama isto, depois de reconhecer as 4 frases
+    if (!proof || proof.lines !== 4 || !proof.verified) return false;
     unlockedNow = true;
     const t = Date.now();
     try { localStorage.setItem(KEY, JSON.stringify({ t, s: sign(t) })); } catch { /* modo privado: vale só nesta visita */ }

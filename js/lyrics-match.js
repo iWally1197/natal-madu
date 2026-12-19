@@ -43,10 +43,11 @@ export function wordSimilarity(a, b) {
 }
 
 /* Pontua uma janela de palavras ouvidas contra a frase alvo.
-   Palavras longas pesam mais que "o", "de", "que". */
+   Cada palavra da frase procura a palavra ouvida mais parecida na janela. */
 function scoreWindow(target, heard) {
   const used = new Set();
-  let got = 0, total = 0, longHits = 0, midHits = 0;
+  const missing = [];
+  let got = 0, total = 0;
   for (const t of target) {
     const weight = Math.max(1, t.length - 1);
     total += weight;
@@ -57,18 +58,24 @@ function scoreWindow(target, heard) {
       if (s > best) { best = s; bestIdx = i; }
     });
     const need = t.length <= 2 ? 1 : 0.6;
-    if (best >= need) {
-      used.add(bestIdx); got += weight;
-      if (t.length >= 4) longHits++;
-      if (t.length >= 3) midHits++;
-    }
+    if (best >= need) { used.add(bestIdx); got += weight; } else missing.push(t);
   }
-  return { score: got / total, keyHit: longHits >= 1 || midHits >= 2, last: used.size ? Math.max(...used) : -1 };
+  return { score: got / total, missing, last: used.size ? Math.max(...used) : -1 };
+}
+
+/* Uma frase só conta se estiver (quase) inteira: pode faltar no máximo uma
+   palavrinha curta ("de", "já", "o"...), nunca uma palavra principal.
+   Assim, metade da frase ou palavras soltas não são aceitas. */
+function complete(target, r) {
+  if (r.missing.length === 0) return true;
+  return target.length >= 4 && r.missing.length === 1 && r.missing[0].length <= 3 && r.score >= 0.75;
 }
 
 /* Procura a frase `lineIdx` nas palavras ouvidas a partir de `from`.
-   Retorna { ok, score, end } — `end` é o índice após o trecho reconhecido. */
-export function findLine(tokens, lineIdx, from = 0, threshold = 0.6) {
+   A janela é curta (a frase + 2 palavras), então as palavras precisam
+   aparecer juntas, não espalhadas em outra conversa.
+   Retorna { ok, score, end }: `end` é o índice logo após o trecho reconhecido. */
+export function findLine(tokens, lineIdx, from = 0) {
   const target = tokenize(LINES[lineIdx]);
   const size = target.length + 2;
   let best = { ok: false, score: 0, end: from };
@@ -76,8 +83,9 @@ export function findLine(tokens, lineIdx, from = 0, threshold = 0.6) {
     const win = tokens.slice(s, s + size);
     if (!win.length) break;
     const r = scoreWindow(target, win);
-    if (r.score > best.score) best = { ok: r.score >= threshold && r.keyHit, score: r.score, end: s + r.last + 1 };
-    if (best.ok) break;
+    const ok = complete(target, r);
+    if (ok || (!best.ok && r.score > best.score)) best = { ok, score: r.score, end: s + r.last + 1 };
+    if (ok) break;
   }
   return best;
 }

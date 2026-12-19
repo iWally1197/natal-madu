@@ -10,7 +10,8 @@
    Nenhum áudio é gravado ou guardado. */
 
 import { LINES, tokenize, findLine } from './lyrics-match.js';
-import { SingingStats, looksSung, looksLikeSungLine } from './voice-analyzer.js';
+import { SingingStats, looksLikeVoiceLine } from './voice-analyzer.js';
+import { SongFingerprint } from './fingerprint.js';
 import { progress } from './progress.js';
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -22,6 +23,8 @@ const WORDS = [
   ['O', 'que', 'uma', 'vez', 'foi', 'meu']
 ];
 const SYLLABLES = [5, 5, 5, 7];
+// acima disso, o som do microfone é a gravação original (testado: gravação ~24–36; voz ≤ 11)
+const MUSIC_SCORE = 16;
 
 /* Melodia guia de reserva ( em caixinha de música + voz suave).
    [nota, tempos, índice da palavra] */
@@ -49,12 +52,15 @@ const HAIR_SPARKS = [[31, 41], [38, 37], [46, 40], [29, 47], [27, 53], [26, 60],
 const MSG = {
   challenge: 'Para a magia acontecer, você precisa cantar comigo!',
   listen: 'Escute a Rapunzel cantar…',
-  yourTurn: 'Agora é a sua vez! Cante comigo o trecho inteiro.',
-  privacy: 'Vou usar o microfone só para ouvir você cantar agora. O site não grava nem guarda a sua voz.',
+  yourTurn: 'Agora é a sua vez! Cante ou fale o trecho inteiro.',
+  privacy: 'Vou usar o microfone só agora, para ouvir você. O site não grava nem guarda a sua voz.',
   calibrating: 'Preparando a magia… um instantinho em silêncio.',
-  sing: 'Pode cantar! 🎶',
-  spoken: 'Ouvi as palavras, mas elas precisam ser cantadas, com melodia. Cante de novo essa frase 🎶',
-  fallbackMiss: 'Não consegui ouvir essa frase cantada direitinho. Tente de novo, com calma 🌸',
+  sing: 'Microfone ativo. Pode cantar ou falar! 🎶',
+  music: 'Parece que a música original está tocando perto do microfone. Pause a música: quem precisa cantar ou falar é você 🌸',
+  micShared: 'Microfone ativo pelo reconhecimento de voz. Pode cantar ou falar! 🎶',
+  offline: 'Sem conexão com o reconhecimento de voz. Vou ouvir a sua voz frase por frase: diga ou cante cada linha e faça uma pausa.',
+  deaf: 'Estou ouvindo a sua voz, mas ainda não entendi as palavras. Fale ou cante um pouco mais perto e bem claro 🌸',
+  fallbackMiss: 'Não consegui ouvir essa frase inteira. Tente de novo só ela, com calma 🌸',
   pause: 'Não tem problema! A magia é paciente. Vamos tentar de novo? Continue de onde parou 🌸',
   encourage: ['Isso! Continue…', 'Que voz linda! Mais uma…', 'Quase lá…', ''],
   noMic: 'Este navegador não permite usar o microfone aqui. Abra o site no Chrome, Edge ou Safari atualizado (endereço começando com https://) para cantar com a Rapunzel.',
@@ -62,7 +68,7 @@ const MSG = {
   micSwitched: 'Ajustei o microfone para ouvir a sua voz. Pode cantar! 🎶',
   micDead: 'O microfone não está mandando som. Confira se o site tem permissão para o microfone, se outro app (chamada, gravador) não está usando ele e tente de novo.',
   micQuiet: 'Estou te ouvindo bem baixinho. Chegue mais perto do microfone e cante um pouco mais alto 🎤',
-  fallback: 'Seu navegador não reconhece palavras, então vou ouvir a sua voz cantando cada frase, uma de cada vez.'
+  fallback: 'Seu navegador não reconhece palavras, então vou ouvir a sua voz frase por frase: diga ou cante a linha destacada e faça uma pausa.'
 };
 
 export class RapunzelScene {
@@ -102,7 +108,7 @@ export class RapunzelScene {
     this.onDone = onDone; this.onAudioStart = onAudioStart; this.onAudioEnd = onAudioEnd;
     this.active = true;
     this.current = 0; this.confirmed = [false, false, false, false];
-    this.finalTokens = []; this.cursor = 0; this.pending = null; this.forceFallback = false;
+    this.finalTokens = []; this.tokens = []; this.cursor = 0; this.pending = null; this.forceFallback = false;
     this.state = 'intro';
     this.ctx = this.ctx || new (window.AudioContext || window.webkitAudioContext)();
     this.ctx.resume();
@@ -193,7 +199,7 @@ export class RapunzelScene {
       if (!this.active) return;
       this.raf = requestAnimationFrame(tick);
       const dt = Math.min(now - last, 100); last = now;
-      if (this.analyser && this.state === 'listening') this.analyse(dt, now);
+      if (this.state === 'listening') this.tick(dt, now);
       else this.setLevel(this.level * 0.9);
       if (this.guide?.analyser) {
         // a magia reage à voz da Rapunzel enquanto ela canta
@@ -362,7 +368,11 @@ export class RapunzelScene {
     this.afterGuide();
   }
 
-  /* ---------- Microfone e reconhecimento ---------- */
+  /* ---------- Microfone e reconhecimento ----------
+     Cantar ou falar valem. Cada uma das 4 frases precisa ser reconhecida
+     (quase) inteira e em sequência, numa mesma sessão do microfone.
+     Não contam: metade da frase, palavras soltas, conversa ao redor e a
+     gravação original da música tocando perto do microfone. */
   async startListening() {
     this.setButtons([]);
     if (!navigator.mediaDevices?.getUserMedia || !window.isSecureContext) {
@@ -372,29 +382,32 @@ export class RapunzelScene {
     }
     this.ctx.resume(); // ainda dentro do toque no botão (Safari exige)
     this.status('Aguardando a permissão do microfone…');
+    const song = this.loadSong(this.songUrl);
     if (!(await this.openMic())) return;
+    const buffer = await song;
+    if (buffer && !this.fp) { this.fp = new SongFingerprint(2048); this.fp.build(buffer); }
+    this.fp?.reset();
     this.seg = new SingingStats();
-    this.pending = null; this.deafPhrases = 0; this.lastResultAt = 0; this.micRetried = false; this.quietWarned = false;
+    this.pending = null; this.lastResultAt = 0; this.musicAt = -1e9; this.deafWarned = false; this.quietWarned = false;
     this.calibrateUntil = performance.now() + 700;
     this.lastProgressAt = performance.now();
     this.state = 'listening';
     this.highlightCurrent();
     gsap.to(['.rz-progress', '.rz-orb'], { autoAlpha: 1, duration: 0.8 });
     this.el.classList.add('listening');
-    this.say(this.current ? 'Continue de onde parou…' : 'Cante comigo!');
+    this.say(this.current ? 'Continue de onde parou…' : 'Cante ou fale comigo!');
     this.status(MSG.calibrating);
 
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     this.mode = SR && !this.forceFallback ? 'speech' : 'audio';
     if (this.mode === 'speech') this.startRecognition(SR);
-    else this.status(MSG.fallback);
   }
 
   /* Abre o microfone e liga o analisador. Retorna false se não conseguiu. */
   async openMic() {
     try {
       this.stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: false, autoGainControl: true }
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
       });
     } catch (e) {
       this.state = 'denied';
@@ -405,37 +418,41 @@ export class RapunzelScene {
     if (!this.active) { this.stream.getTracks().forEach((t) => t.stop()); return false; }
     await this.ctx.resume();
     const src = this.ctx.createMediaStreamSource(this.stream);
+    // tira o ronco grave (ventilador, trânsito) antes da análise
+    const hp = this.ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 90;
     this.analyser = this.ctx.createAnalyser();
     this.analyser.fftSize = 2048;
+    this.analyser.smoothingTimeConstant = 0;
     // Alguns navegadores só processam o áudio se a cadeia chegar à saída:
     // ligamos com volume zero, então nada sai nos alto-falantes.
     const mute = this.ctx.createGain(); mute.gain.value = 0;
-    src.connect(this.analyser); this.analyser.connect(mute); mute.connect(this.ctx.destination);
+    src.connect(hp); hp.connect(this.analyser); this.analyser.connect(mute); mute.connect(this.ctx.destination);
     this.buf = new Float32Array(this.analyser.fftSize);
+    this.freq = new Float32Array(this.analyser.frequencyBinCount);
+    this.audioOK = true;
     this.micOpenedAt = performance.now(); this.micPeak = 0; this.micLoudAt = 0;
     const track = this.stream.getAudioTracks()[0];
-    if (track) track.onended = () => { if (this.state === 'listening') this.micProblem('ended'); };
+    if (track) track.onended = () => { if (this.state === 'listening') this.micProblem(); };
     return true;
   }
 
-  /* O microfone não está entregando som. No celular isso costuma acontecer
-     quando o reconhecimento de palavras "toma" o microfone para si. */
-  async micProblem(kind) {
-    if (this.mode === 'speech' && !this.micRetried) {
-      this.micRetried = true;
-      if (this.rec) { const r = this.rec; this.rec = null; try { r.abort(); } catch { /* nada */ } }
-      this.forceFallback = true; this.mode = 'audio';
-      if (this.stream) this.stream.getTracks().forEach((t) => t.stop());
+  /* O microfone não está entregando som à análise. No celular isso costuma
+     acontecer quando o reconhecimento de fala usa o microfone para si:
+     nesse caso o reconhecimento continua valendo sozinho. */
+  micProblem() {
+    if (this.mode === 'speech' && this.rec) {
+      this.audioOK = false;
+      if (this.stream) { this.stream.getTracks().forEach((t) => t.stop()); this.stream = null; }
       this.analyser = null;
-      this.status('Ajustando o microfone…');
-      if (!(await this.openMic())) return;
-      this.seg.reset();
-      this.status(MSG.micSwitched);
+      this.el.classList.add('shared-mic');
+      this.status(MSG.micShared);
+      // reinicia o reconhecimento para ele pegar o microfone liberado
+      try { this.rec.abort(); } catch { /* reinicia no onend */ }
       return;
     }
     this.stopListening();
     this.say('Não estou te ouvindo…');
-    this.status(kind === 'quiet' ? MSG.micQuiet : MSG.micDead, 'warn');
+    this.status(MSG.micDead, 'warn');
     this.setButtons(['rz-btn-retry']);
   }
 
@@ -445,15 +462,17 @@ export class RapunzelScene {
     let finalsSeen = 0;
     // Cada vez que o reconhecimento reinicia, a lista de resultados recomeça do zero.
     rec.onstart = () => { finalsSeen = 0; };
+    rec.onsoundstart = rec.onspeechstart = () => { this.srHearing = performance.now(); };
     rec.onresult = (ev) => {
       this.lastResultAt = performance.now();
-      let interim = [];
+      this.srHearing = this.lastResultAt;
+      const interim = [];
       for (let i = finalsSeen; i < ev.results.length; i++) {
         const r = ev.results[i];
         const toks = tokenize(r[0].transcript);
         if (r.isFinal) { this.finalTokens.push(...toks); finalsSeen = i + 1; } else interim.push(...toks);
       }
-      // alternativas do último trecho ajudam quando o canto confunde o reconhecimento
+      // alternativas do último trecho ajudam quando o reconhecimento se confunde
       const lastRes = ev.results[ev.results.length - 1];
       const alts = [];
       for (let a = 1; a < lastRes.length; a++) alts.push(tokenize(lastRes[a].transcript));
@@ -463,10 +482,13 @@ export class RapunzelScene {
     };
     rec.onerror = (e) => {
       if (['not-allowed', 'service-not-allowed', 'network', 'audio-capture', 'language-not-supported'].includes(e.error)) {
-        // sem reconhecimento de palavras: segue só com a análise da voz cantada
+        this.rec = null;
+        if (!this.audioOK) { this.micProblem(); return; }
+        // sem reconhecimento de palavras: segue com a alternativa frase a frase
         this.forceFallback = true;
         this.mode = 'audio';
-        this.status(MSG.fallback);
+        this.seg.reset();
+        this.status(e.error === 'network' ? MSG.offline : MSG.fallback);
       }
     };
     rec.onend = () => {
@@ -479,7 +501,7 @@ export class RapunzelScene {
       // Navegadores novos aceitam a mesma faixa de áudio do microfone
       rec.start(this.stream.getAudioTracks()[0]);
     } catch {
-      try { rec.start(); } catch { this.forceFallback = true; this.mode = 'audio'; }
+      try { rec.start(); } catch { this.rec = null; this.forceFallback = true; this.mode = 'audio'; this.status(MSG.fallback); }
     }
   }
 
@@ -488,8 +510,25 @@ export class RapunzelScene {
     if (this.stream) { this.stream.getTracks().forEach((t) => t.stop()); this.stream = null; }
     this.analyser = null;
     if (this.state === 'listening') this.state = 'paused';
-    this.el?.classList.remove('listening');
+    this.el?.classList.remove('listening', 'shared-mic');
     this.highlightCurrent();
+  }
+
+  /* Chamado a cada quadro enquanto escuta. */
+  tick(dt, now) {
+    if (this.analyser) this.analyse(dt, now);
+    else if (this.srHearing) this.setLevel(Math.max(now - this.srHearing < 400 ? 0.5 : 0, this.level * 0.9));
+    if (this.state !== 'listening') return;
+    if (this.mode === 'speech') this.resolvePending(now);
+    if (this.mode === 'speech' && this.audioOK && !this.deafWarned && this.seg.voicedMs > 2500 && now - (this.lastResultAt || this.micOpenedAt) > 9000) {
+      this.deafWarned = true; this.status(MSG.deaf, 'warn');
+    }
+    if (now - this.lastProgressAt > 30000) {
+      this.stopListening();
+      this.say('Vamos tentar mais uma vez?');
+      this.status(MSG.pause);
+      this.setButtons(['rz-btn-retry', 'rz-btn-replay']);
+    }
   }
 
   /* Análise de cada quadro de áudio (nada é guardado). */
@@ -511,19 +550,23 @@ export class RapunzelScene {
     this.micPeak = Math.max(this.micPeak, rms);
     if (rms > 0.02) this.micLoudAt = now;
     const since = now - this.micOpenedAt;
-    if (since > 3500 && this.micPeak < 0.0004) { this.micProblem('dead'); return; }
+    if (since > 3500 && this.micPeak < 0.0004) { this.micProblem(); return; }
     if (since > 9000 && !this.micLoudAt && !this.quietWarned) { this.quietWarned = true; this.status(MSG.micQuiet, 'warn'); }
 
-    if (this.mode === 'audio') this.checkFallbackPhrase(now);
-    else { this.resolvePending(now); this.checkSungPhrase(now); }
-
-    if (now - this.lastProgressAt > 28000) {
-      this.stopListening();
-      this.say('Vamos tentar mais uma vez?');
-      this.status(MSG.pause);
-      this.setButtons(['rz-btn-retry', 'rz-btn-replay']);
+    // a gravação original tocando perto do microfone não vale
+    if (this.fp) {
+      this.analyser.getFloatFrequencyData(this.freq);
+      this.fp.push(this.freq, now);
+      if (this.fp.score() >= MUSIC_SCORE) {
+        if (now - this.musicAt > 4000) this.status(MSG.music, 'warn');
+        this.musicAt = now;
+      }
     }
+
+    if (this.mode === 'audio') this.checkVoicePhrase(now);
   }
+
+  musicPlaying(now) { return now - this.musicAt < 5000; }
 
   checkTranscript(tokens, alts) {
     if (this.state !== 'listening') return;
@@ -531,58 +574,35 @@ export class RapunzelScene {
     let r = findLine(tokens, this.current, from);
     if (!r.ok) {
       for (const alt of alts) {
-        const ra = findLine(alt, this.current, 0);
-        if (ra.ok) { r = { ok: true, end: tokens.length }; break; }
+        if (findLine(alt, this.current, 0).ok) { r = { ok: true, end: tokens.length }; break; }
       }
     }
     if (!r.ok) return;
-    // As palavras foram reconhecidas. Agora a voz precisa mostrar que foi canto.
-    // O reconhecimento costuma chegar antes do fim da frase, então damos
-    // um tempinho para a análise da voz completar o trecho.
     if (!this.pending || this.pending.line !== this.current) this.pending = { line: this.current, at: performance.now() };
     this.pending.end = r.end;
     this.pending.tokens = tokens;
     this.resolvePending(performance.now());
   }
 
+  /* As palavras da frase foram reconhecidas. Confirma se o microfone também
+     ouviu voz nesse trecho e se não era a música original tocando. */
   resolvePending(now) {
     const p = this.pending;
     if (!p || this.state !== 'listening') return;
-    if (looksSung(this.seg.summary(), this.rigor)) {
-      this.pending = null;
-      this.cursor = p.end;
-      this.confirmLine();
-      // pode haver mais de uma frase no mesmo trecho
-      if (this.state === 'listening') this.checkTranscript(p.tokens, []);
-    } else if (now - p.at > 4500 && now - this.seg.lastVoicedAt > 1200) {
-      // palavras faladas não contam: descarta esse trecho e espera a frase cantada
-      this.pending = null;
-      this.cursor = p.end;
-      this.seg.reset();
-      this.status(MSG.spoken, 'warn');
+    if (this.audioOK && this.musicPlaying(now)) {
+      this.pending = null; this.cursor = p.end;
+      this.status(MSG.music, 'warn');
+      return;
     }
-  }
-
-  /* Com reconhecimento de fala: quando uma frase cantada termina, aceita se o
-     reconhecimento ouviu pelo menos parte das palavras dessa frase. Canto
-     costuma confundir o reconhecimento, então não exige a frase perfeita.
-     Se o reconhecimento não devolver nada por duas frases seguidas, segue
-     só com a análise do canto. */
-  checkSungPhrase(now) {
-    const s = this.seg;
-    if (s.lastVoicedAt < 0 || now - s.lastVoicedAt < 900 || s.phraseChecked === s.lastVoicedAt) return;
-    s.phraseChecked = s.lastVoicedAt;
-    const sum = s.summary();
-    if (sum.voicedMs < 700 || !looksLikeSungLine(sum, SYLLABLES[this.current], this.rigor * 0.8)) return;
-    const tokens = this.tokens || [];
-    const r = findLine(tokens, this.current, Math.max(0, this.cursor - 1), 0.34);
-    if (r.ok) { this.pending = null; this.cursor = r.end; this.confirmLine(); return; }
-    const deaf = !this.lastResultAt || now - this.lastResultAt > 7000;
-    this.deafPhrases = deaf ? (this.deafPhrases || 0) + 1 : 0;
-    if (this.deafPhrases >= 2) {
-      this.mode = 'audio';
-      this.status(MSG.fallback);
+    const voiced = !this.audioOK || this.seg.summary().voicedMs >= 250;
+    // espera um instante: o reconhecimento às vezes chega antes da análise
+    if (voiced && now - p.at > 300) {
+      this.pending = null;
+      this.cursor = p.end;
       this.confirmLine();
+      if (this.state === 'listening') this.checkTranscript(p.tokens, []); // mais de uma frase no mesmo trecho
+    } else if (!voiced && now - p.at > 2500) {
+      this.pending = null; this.cursor = p.end;
     }
   }
 
@@ -593,12 +613,16 @@ export class RapunzelScene {
     el.textContent = last ? 'Ouvi: “' + last + '”' : '';
   }
 
-  checkFallbackPhrase(now) {
+  /* Alternativa sem reconhecimento de fala: cada frase dita ou cantada é
+     avaliada quando ela termina (pausa curta), pela duração e pelas sílabas. */
+  checkVoicePhrase(now) {
     const s = this.seg;
-    if (s.lastVoicedAt < 0 || now - s.lastVoicedAt < 750) return;
+    if (s.lastVoicedAt < 0 || now - s.lastVoicedAt < 800) return;
     const sum = s.summary();
-    if (sum.voicedMs < 350) { s.reset(); return; } // ruído curto: ignora
-    if (looksLikeSungLine(sum, SYLLABLES[this.current], this.rigor)) this.confirmLine();
+    const span = s.lastVoicedAt - s.firstVoicedAt;
+    if (sum.voicedMs < 250) { s.reset(); return; } // ruído curto: ignora
+    if (this.musicPlaying(now)) { s.reset(); return; }
+    if (looksLikeVoiceLine(sum, SYLLABLES[this.current], span)) this.confirmLine();
     else { this.status(MSG.fallbackMiss, 'warn'); s.reset(); }
   }
 
@@ -620,12 +644,13 @@ export class RapunzelScene {
 
   /* ---------- Desbloqueio ---------- */
   complete() {
-    const ok = progress.unlock({ lines: this.confirmed.filter(Boolean).length, sung: true });
+    const ok = progress.unlock({ lines: this.confirmed.filter(Boolean).length, verified: true });
     if (!ok) return;
     this.state = 'done';
     this.stopListening();
     this.setButtons([]);
     this.say('');
+    this.el.querySelector('.rz-lyrics').classList.add('all-gold');
     const tl = gsap.timeline();
     tl.to('.rz-light', { opacity: 0.9, duration: 1.4, ease: 'power2.inOut' }, 0)
       .add(() => this.setGlow(1), 0)

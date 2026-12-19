@@ -15,8 +15,8 @@ PERSONALIZAR (tudo em js/config.js)
   Sem ele, o botão de música toca "Noite Feliz" em caixinha de música.
 
 CENA DA RAPUNZEL (a canção que libera o presente)
-- Depois de "Descobrir meu presente", a Rapunzel mostra a melodia e pede
-  que a Madu cante as 4 frases no microfone. O buquê, as fotos e o presente
+- Depois de "Descobrir meu presente", a Rapunzel canta e pede que a Madu
+  cante OU fale as 4 frases no microfone, em sequência. O buquê, as fotos e o presente
   só aparecem depois disso.
 - Funciona melhor no Chrome, Edge ou Safari atualizados, e o site precisa
   estar em https (GitHub Pages já é). O site não grava a voz. No Chrome o
@@ -28,7 +28,8 @@ CENA DA RAPUNZEL (a canção que libera o presente)
 
 ESTRUTURA
 - js/rapunzel.js        cena da Rapunzel, melodia guia e microfone
-- js/voice-analyzer.js  análise da voz cantada (Web Audio API)
+- js/voice-analyzer.js  análise da voz (Web Audio API)
+- js/fingerprint.js     detecta a gravação original tocando perto do microfone
 - js/lyrics-match.js    comparação tolerante das palavras reconhecidas
 - js/progress.js        trava que libera o buquê e os presentes
 - js/bouquet.js  buquê 3D (tulipas, folhas, embrulho, laço)
