@@ -233,3 +233,5 @@ body.dark .icon-btn .off-line { background: var(--gold-soft); }
 .rz-meter small { font-family: var(--sans); font-size: 10.5px; letter-spacing: .08em; color: rgba(190,240,190,.85); white-space: nowrap; }
 .rz-lyrics.all-gold .rz-line, .rz-lyrics.all-gold .rz-line span { color: #ffe08a; text-shadow: 0 0 18px rgba(255,205,110,1), 0 0 50px rgba(255,170,60,.8); }
 .rz-magic { line-height: 1.1; top: 34%; }
+.rz-heard { color: rgba(255,240,215,.85); font-size: 12.5px; max-width: 460px; line-height: 1.5; }
+.rz-heard.err { color: #ffc9b5; }

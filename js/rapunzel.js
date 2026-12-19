@@ -23,6 +23,14 @@ const WORDS = [
   ['O', 'que', 'uma', 'vez', 'foi', 'meu']
 ];
 const SYLLABLES = [5, 5, 5, 7];
+const SR_ERRORS = {
+  'no-speech': 'Ainda não ouvi nenhuma fala. Fale ou cante mais perto do microfone.',
+  'audio-capture': 'O reconhecimento de voz não conseguiu usar o microfone.',
+  'not-allowed': 'O navegador bloqueou o reconhecimento de voz. Permita o microfone para este site.',
+  'service-not-allowed': 'Este navegador não permite o reconhecimento de voz aqui. Use o Chrome ou o Edge, ou o Safari com o Ditado do sistema ligado.',
+  network: 'O reconhecimento de voz precisa de internet e não conseguiu se conectar.',
+  'language-not-supported': 'O reconhecimento de voz deste navegador não aceita português.'
+};
 // acima disso, o som do microfone é a gravação original (testado: gravação ~24–36; voz ≤ 11)
 const MUSIC_SCORE = 16;
 
@@ -477,10 +485,12 @@ export class RapunzelScene {
       const alts = [];
       for (let a = 1; a < lastRes.length; a++) alts.push(tokenize(lastRes[a].transcript));
       this.tokens = this.finalTokens.concat(interim);
-      this.showHeard(this.tokens);
       this.checkTranscript(this.tokens, alts);
+      this.showHeard(lastRes[0].transcript, lastRes.isFinal);
     };
     rec.onerror = (e) => {
+      const why = SR_ERRORS[e.error];
+      if (why) this.showError(why);
       if (['not-allowed', 'service-not-allowed', 'network', 'audio-capture', 'language-not-supported'].includes(e.error)) {
         this.rec = null;
         if (!this.audioOK) { this.micProblem(); return; }
@@ -497,12 +507,7 @@ export class RapunzelScene {
       }
     };
     this.rec = rec;
-    try {
-      // Navegadores novos aceitam a mesma faixa de áudio do microfone
-      rec.start(this.stream.getAudioTracks()[0]);
-    } catch {
-      try { rec.start(); } catch { this.rec = null; this.forceFallback = true; this.mode = 'audio'; this.status(MSG.fallback); }
-    }
+    try { rec.start(); } catch { this.rec = null; this.forceFallback = true; this.mode = 'audio'; this.status(MSG.fallback); }
   }
 
   stopListening() {
@@ -584,8 +589,8 @@ export class RapunzelScene {
     this.resolvePending(performance.now());
   }
 
-  /* As palavras da frase foram reconhecidas. Confirma se o microfone também
-     ouviu voz nesse trecho e se não era a música original tocando. */
+  /* As palavras da frase foram reconhecidas: confirma, a não ser que a
+     gravação original esteja tocando perto do microfone. */
   resolvePending(now) {
     const p = this.pending;
     if (!p || this.state !== 'listening') return;
@@ -594,23 +599,27 @@ export class RapunzelScene {
       this.status(MSG.music, 'warn');
       return;
     }
-    const voiced = !this.audioOK || this.seg.summary().voicedMs >= 250;
-    // espera um instante: o reconhecimento às vezes chega antes da análise
-    if (voiced && now - p.at > 300) {
-      this.pending = null;
-      this.cursor = p.end;
-      this.confirmLine();
-      if (this.state === 'listening') this.checkTranscript(p.tokens, []); // mais de uma frase no mesmo trecho
-    } else if (!voiced && now - p.at > 2500) {
-      this.pending = null; this.cursor = p.end;
-    }
+    this.pending = null;
+    this.cursor = p.end;
+    this.confirmLine();
+    if (this.state === 'listening') this.checkTranscript(p.tokens, []); // mais de uma frase no mesmo trecho
   }
 
-  showHeard(tokens) {
+  showHeard(raw, isFinal) {
     const el = $('.rz-heard', this.el);
     if (!el) return;
-    const last = tokens.slice(Math.max(0, this.cursor - 1)).slice(-8).join(' ');
-    el.textContent = last ? 'Ouvi: “' + last + '”' : '';
+    el.classList.remove('err');
+    if (!raw) { el.textContent = ''; return; }
+    let text = 'O navegador ouviu: “' + raw.trim() + '”';
+    if (isFinal && this.state === 'listening' && this.current < 4) text += ' · agora: “' + LINES[this.current] + '”';
+    el.textContent = text;
+  }
+
+  showError(text) {
+    const el = $('.rz-heard', this.el);
+    if (!el) return;
+    el.classList.add('err');
+    el.textContent = text;
   }
 
   /* Alternativa sem reconhecimento de fala: cada frase dita ou cantada é
