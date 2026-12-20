@@ -10,7 +10,7 @@
    Nenhum áudio é gravado ou guardado. */
 
 import { LINES, tokenize, findLine } from './lyrics-match.js';
-import { SingingStats, looksLikeVoiceLine } from './voice-analyzer.js';
+import { SingingStats } from './voice-analyzer.js';
 import { SongFingerprint } from './fingerprint.js';
 import { referenceContours, melodyMatches } from './melody.js';
 import { progress } from './progress.js';
@@ -68,9 +68,9 @@ const MSG = {
   byMelody: 'Reconheci a melodia! 🎶',
   music: 'Parece que a música original está tocando perto do microfone. Pause a música: quem precisa cantar ou falar é você 🌸',
   micShared: 'Microfone ativo pelo reconhecimento de voz. Pode cantar ou falar! 🎶',
-  offline: 'Sem conexão com o reconhecimento de voz. Vou ouvir a sua voz frase por frase: diga ou cante cada linha e faça uma pausa.',
+  offline: 'Sem conexão com o reconhecimento de voz. Vou ouvir a melodia: cante ou cantarole cada linha e faça uma pausa.',
   deaf: 'Estou ouvindo a sua voz, mas ainda não entendi as palavras. Fale ou cante um pouco mais perto e bem claro 🌸',
-  fallbackMiss: 'Não consegui ouvir essa frase inteira. Tente de novo só ela, com calma 🌸',
+  fallbackMiss: 'Essa ainda não lembrou a melodia da frase. Tente de novo só ela, cantando 🌸',
   pause: 'Não tem problema! A magia é paciente. Vamos tentar de novo? Continue de onde parou 🌸',
   encourage: ['Isso! Continue…', 'Que voz linda! Mais uma…', 'Quase lá…', ''],
   noMic: 'Este navegador não permite usar o microfone aqui. Abra o site no Chrome, Edge ou Safari atualizado (endereço começando com https://) para cantar com a Rapunzel.',
@@ -78,7 +78,7 @@ const MSG = {
   micSwitched: 'Ajustei o microfone para ouvir a sua voz. Pode cantar! 🎶',
   micDead: 'O microfone não está mandando som. Confira se o site tem permissão para o microfone, se outro app (chamada, gravador) não está usando ele e tente de novo.',
   micQuiet: 'Estou te ouvindo bem baixinho. Chegue mais perto do microfone e cante um pouco mais alto 🎤',
-  fallback: 'Seu navegador não reconhece palavras, então vou ouvir a sua voz frase por frase: diga ou cante a linha destacada e faça uma pausa.'
+  fallback: 'Seu navegador não reconhece palavras, então vou ouvir a melodia: cante ou cantarole a linha destacada e faça uma pausa. Para poder falar, use o Chrome ou o Edge.'
 };
 
 export class RapunzelScene {
@@ -401,7 +401,7 @@ export class RapunzelScene {
     }
     this.fp?.reset();
     this.seg = new SingingStats();
-    this.pending = null; this.lastResultAt = 0; this.musicAt = -1e9; this.deafWarned = false; this.quietWarned = false;
+    this.pending = null; this.phraseWait = null; this.wordLog = []; this.lastResultAt = 0; this.musicAt = -1e9; this.deafWarned = false; this.quietWarned = false;
     this.calibrateUntil = performance.now() + 700;
     this.lastProgressAt = performance.now();
     this.state = 'listening';
@@ -478,6 +478,9 @@ export class RapunzelScene {
     rec.onsoundstart = rec.onspeechstart = () => { this.srHearing = performance.now(); };
     rec.onresult = (ev) => {
       this.lastResultAt = performance.now();
+      const latest = ev.results[ev.results.length - 1];
+      this.wordLog = (this.wordLog || []).slice(-40);
+      this.wordLog.push({ at: this.lastResultAt, n: tokenize(latest[0].transcript).length });
       this.srHearing = this.lastResultAt;
       const interim = [];
       for (let i = finalsSeen; i < ev.results.length; i++) {
@@ -627,27 +630,41 @@ export class RapunzelScene {
     el.textContent = text;
   }
 
-  /* Cada frase de voz (termina numa pausa curta) também é avaliada pelo som:
-     - cantada ou cantarolada: vale se a melodia lembrar a da frase esperada
-       (comparação por DTW, em qualquer tom e velocidade, com notas aproximadas);
-     - sem reconhecimento de fala no navegador: também vale uma frase falada
-       com duração e sílabas compatíveis com a linha. */
+  /* Caminho da melodia, para quem cantarola: cada frase de voz (termina numa
+     pausa curta) é comparada com a melodia da frase esperada (DTW, em
+     qualquer tom e velocidade). Só vale se:
+     - for voz com notas sustentadas, como canto ou cantarolar (fala não);
+     - o desenho da melodia lembrar o da frase;
+     - o reconhecimento de fala NÃO tiver ouvido outras palavras nesse
+       trecho: se ouviu palavras, quem decide é a letra, então falar
+       qualquer coisa não conta. */
   checkVoicePhrase(now) {
     const s = this.seg;
+    if (this.phraseWait && now >= this.phraseWait.at) {
+      const p = this.phraseWait; this.phraseWait = null;
+      this.judgeMelody(p);
+    }
     if (s.lastVoicedAt < 0 || now - s.lastVoicedAt < 800) return;
-    const sum = s.summary();
-    const span = s.lastVoicedAt - s.firstVoicedAt;
-    const contour = s.contour.slice();
+    const p = { sum: s.summary(), contour: s.contour.slice(), from: s.firstVoicedAt, line: this.current };
     s.reset();
-    if (sum.voicedMs < 250 || this.musicPlaying(now)) return; // ruído curto ou música original
-    if (melodyMatches(sum, contour, this.refContours?.[this.current])) {
+    if (p.sum.voicedMs < 250 || this.musicPlaying(now)) return; // ruído curto ou música original
+    // espera o reconhecimento de fala entregar o que ouviu nesse trecho
+    p.at = now + (this.mode === 'speech' ? 1500 : 0);
+    if (this.mode === 'speech') this.phraseWait = p; else this.judgeMelody(p);
+  }
+
+  judgeMelody(p) {
+    if (this.state !== 'listening' || p.line !== this.current) return;
+    if (this.mode === 'speech') {
+      const words = (this.wordLog || []).filter((w) => w.at >= p.from - 300).reduce((m, w) => Math.max(m, w.n), 0);
+      if (words >= 2) return; // eram palavras: a letra já foi conferida pelo texto
+    }
+    if (melodyMatches(p.sum, p.contour, this.refContours?.[this.current])) {
       this.status(MSG.byMelody);
       this.confirmLine();
-      return;
+    } else if (this.mode === 'audio') {
+      this.status(MSG.fallbackMiss, 'warn');
     }
-    if (this.mode !== 'audio') return;
-    if (looksLikeVoiceLine(sum, SYLLABLES[this.current], span)) this.confirmLine();
-    else this.status(MSG.fallbackMiss, 'warn');
   }
 
   confirmLine() {
