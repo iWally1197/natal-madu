@@ -21,8 +21,8 @@ CENA DA RAPUNZEL (a canção que libera o presente)
 - Funciona melhor no Chrome, Edge ou Safari atualizados, e o site precisa
   estar em https (GitHub Pages já é). O site não grava a voz. No Chrome o
   reconhecimento de palavras é feito pelo serviço de voz do próprio navegador.
-- Depois que ela canta, fica salvo no navegador: recarregar a página não pede
-  de novo. Para testar do zero, abra o endereço com ?resetar-cantoria no fim.
+- Depois que ela canta, fica salvo só nesta visita: recarregar a página não
+  pede de novo, mas abrir o site outra vez mostra a Rapunzel de novo. Para testar do zero, abra o endereço com ?resetar-cantoria no fim.
 - Se a verificação estiver difícil demais, mude "rigorCanto" em js/config.js
   (0.7 = mais tolerante, 1.3 = mais rigoroso).
 
