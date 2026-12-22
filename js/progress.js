@@ -1,10 +1,15 @@
 /* Trava de progressão: o buquê e os presentes só ficam liberados
-   depois que a cantoria for concluída. O estado fica salvo no
-   navegador para que recarregar a página não perca (nem pule) a etapa.
+   depois que a cantoria for concluída. O estado fica salvo só nesta
+   visita (aba aberta): recarregar a página não perde nem pula a etapa,
+   mas abrir o site de novo depois mostra a Rapunzel outra vez.
 
    Para testar de novo do zero, abra o site com ?resetar-cantoria no fim do endereço. */
 
 const KEY = 'madu-natal:cantoria';
+const store = window.sessionStorage;
+
+// versões antigas guardavam para sempre e a cena sumia nesse aparelho
+try { localStorage.removeItem(KEY); } catch { /* nada */ }
 const SALT = 'brilha-linda-flor';
 
 function sign(t) {
@@ -22,7 +27,7 @@ export const progress = {
   isUnlocked() {
     if (unlockedNow) return true;
     try {
-      const data = JSON.parse(localStorage.getItem(KEY) || 'null');
+      const data = JSON.parse(store.getItem(KEY) || 'null');
       return !!(data && data.t && data.s === sign(data.t));
     } catch { return false; }
   },
@@ -31,12 +36,12 @@ export const progress = {
     if (!proof || proof.lines !== 4 || !proof.verified) return false;
     unlockedNow = true;
     const t = Date.now();
-    try { localStorage.setItem(KEY, JSON.stringify({ t, s: sign(t) })); } catch { /* modo privado: vale só nesta visita */ }
+    try { store.setItem(KEY, JSON.stringify({ t, s: sign(t) })); } catch { /* modo privado: vale só nesta visita */ }
     return true;
   },
   reset() {
     unlockedNow = false;
-    try { localStorage.removeItem(KEY); } catch { /* nada */ }
+    try { store.removeItem(KEY); } catch { /* nada */ }
   }
 };
 
