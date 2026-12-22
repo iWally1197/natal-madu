@@ -16,7 +16,7 @@ PERSONALIZAR (tudo em js/config.js)
 
 CENA DA RAPUNZEL (a canção que libera o presente)
 - Depois de "Descobrir meu presente", a Rapunzel canta e pede que a Madu
-  cante, cantarole OU fale as 4 frases no microfone, em sequência. O buquê, as fotos e o presente
+  diga, cante ou cantarole 4 frases no microfone (qualquer voz conta). O buquê, as fotos e o presente
   só aparecem depois disso.
 - Funciona melhor no Chrome, Edge ou Safari atualizados, e o site precisa
   estar em https (GitHub Pages já é). O site não grava a voz. No Chrome o

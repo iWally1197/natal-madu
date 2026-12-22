@@ -12,7 +12,7 @@
 import { LINES, tokenize, findLine } from './lyrics-match.js';
 import { SingingStats } from './voice-analyzer.js';
 import { SongFingerprint } from './fingerprint.js';
-import { referenceContours, melodyMatches } from './melody.js';
+import { referenceContours } from './melody.js';
 import { progress } from './progress.js';
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -68,7 +68,7 @@ const MSG = {
   byMelody: 'Reconheci a melodia! 🎶',
   music: 'Parece que a música original está tocando perto do microfone. Pause a música: quem precisa cantar ou falar é você 🌸',
   micShared: 'Microfone ativo pelo reconhecimento de voz. Pode cantar ou falar! 🎶',
-  offline: 'Sem conexão com o reconhecimento de voz. Vou ouvir a melodia: cante ou cantarole cada linha e faça uma pausa.',
+  offline: 'Sem conexão com o reconhecimento de voz, mas tudo bem: cante, cantarole ou fale cada linha e faça uma pausa 🎶',
   deaf: 'Estou ouvindo a sua voz, mas ainda não entendi as palavras. Fale ou cante um pouco mais perto e bem claro 🌸',
   fallbackMiss: 'Essa ainda não lembrou a melodia da frase. Tente de novo só ela, cantando 🌸',
   pause: 'Não tem problema! A magia é paciente. Vamos tentar de novo? Continue de onde parou 🌸',
@@ -78,7 +78,7 @@ const MSG = {
   micSwitched: 'Ajustei o microfone para ouvir a sua voz. Pode cantar! 🎶',
   micDead: 'O microfone não está mandando som. Confira se o site tem permissão para o microfone, se outro app (chamada, gravador) não está usando ele e tente de novo.',
   micQuiet: 'Estou te ouvindo bem baixinho. Chegue mais perto do microfone e cante um pouco mais alto 🎤',
-  fallback: 'Seu navegador não reconhece palavras, então vou ouvir a melodia: cante ou cantarole a linha destacada e faça uma pausa. Para poder falar, use o Chrome ou o Edge.'
+  fallback: 'Pode cantar, cantarolar ou falar cada linha e fazer uma pausa entre elas 🎶'
 };
 
 export class RapunzelScene {
@@ -401,7 +401,7 @@ export class RapunzelScene {
     }
     this.fp?.reset();
     this.seg = new SingingStats();
-    this.pending = null; this.phraseWait = null; this.wordLog = []; this.lastResultAt = 0; this.musicAt = -1e9; this.deafWarned = false; this.quietWarned = false;
+    this.pending = null; this.lastVoiceAt = -1e9; this.wordLog = []; this.lastResultAt = 0; this.musicAt = -1e9; this.deafWarned = false; this.quietWarned = false;
     this.calibrateUntil = performance.now() + 700;
     this.lastProgressAt = performance.now();
     this.state = 'listening';
@@ -494,6 +494,11 @@ export class RapunzelScene {
       for (let a = 1; a < lastRes.length; a++) alts.push(tokenize(lastRes[a].transcript));
       this.tokens = this.finalTokens.concat(interim);
       this.checkTranscript(this.tokens, alts);
+      if (lastRes.isFinal && tokenize(lastRes[0].transcript).length && !(this.audioOK && this.musicPlaying(performance.now()))) {
+        // modo permissivo: qualquer fala reconhecida avança
+        this.cursor = this.tokens.length;
+        this.acceptVoice(performance.now());
+      }
       this.showHeard(lastRes[0].transcript, lastRes.isFinal);
     };
     rec.onerror = (e) => {
@@ -609,7 +614,7 @@ export class RapunzelScene {
     }
     this.pending = null;
     this.cursor = p.end;
-    this.confirmLine();
+    this.acceptVoice(now);
     if (this.state === 'listening') this.checkTranscript(p.tokens, []); // mais de uma frase no mesmo trecho
   }
 
@@ -630,41 +635,26 @@ export class RapunzelScene {
     el.textContent = text;
   }
 
-  /* Caminho da melodia, para quem cantarola: cada frase de voz (termina numa
-     pausa curta) é comparada com a melodia da frase esperada (DTW, em
-     qualquer tom e velocidade). Só vale se:
-     - for voz com notas sustentadas, como canto ou cantarolar (fala não);
-     - o desenho da melodia lembrar o da frase;
-     - o reconhecimento de fala NÃO tiver ouvido outras palavras nesse
-       trecho: se ouviu palavras, quem decide é a letra, então falar
-       qualquer coisa não conta. */
+  /* Modo bem permissivo: qualquer frase de voz conta (falar qualquer coisa,
+     cantar outra música, cantarolar). Cada frase termina numa pausa curta e
+     avança uma linha. Ruído sem voz (sem altura definida) e a gravação
+     original tocando perto do microfone não contam. */
   checkVoicePhrase(now) {
     const s = this.seg;
-    if (this.phraseWait && now >= this.phraseWait.at) {
-      const p = this.phraseWait; this.phraseWait = null;
-      this.judgeMelody(p);
-    }
-    if (s.lastVoicedAt < 0 || now - s.lastVoicedAt < 800) return;
-    const p = { sum: s.summary(), contour: s.contour.slice(), from: s.firstVoicedAt, line: this.current };
+    if (s.lastVoicedAt < 0 || now - s.lastVoicedAt < 700) return;
+    const sum = s.summary();
     s.reset();
-    if (p.sum.voicedMs < 250 || this.musicPlaying(now)) return; // ruído curto ou música original
-    // espera o reconhecimento de fala entregar o que ouviu nesse trecho
-    p.at = now + (this.mode === 'speech' ? 1500 : 0);
-    if (this.mode === 'speech') this.phraseWait = p; else this.judgeMelody(p);
+    if (sum.voicedMs < 300 || this.musicPlaying(now)) return;
+    this.acceptVoice(now);
   }
 
-  judgeMelody(p) {
-    if (this.state !== 'listening' || p.line !== this.current) return;
-    if (this.mode === 'speech') {
-      const words = (this.wordLog || []).filter((w) => w.at >= p.from - 300).reduce((m, w) => Math.max(m, w.n), 0);
-      if (words >= 2) return; // eram palavras: a letra já foi conferida pelo texto
-    }
-    if (melodyMatches(p.sum, p.contour, this.refContours?.[this.current])) {
-      this.status(MSG.byMelody);
-      this.confirmLine();
-    } else if (this.mode === 'audio') {
-      this.status(MSG.fallbackMiss, 'warn');
-    }
+  /* Uma fala/canto pode chegar pelos dois caminhos (análise do microfone e
+     reconhecimento de fala); conta uma vez só. */
+  acceptVoice(now) {
+    if (this.state !== 'listening') return;
+    if (now - (this.lastVoiceAt || -1e9) < 1800) return;
+    this.lastVoiceAt = now;
+    this.confirmLine();
   }
 
   confirmLine() {
